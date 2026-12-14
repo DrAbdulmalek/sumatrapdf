@@ -32,8 +32,9 @@
 #pragma warning(push)
 #pragma warning(disable:4067)    /* newline for __has_include_next */
 
-#if defined(__clang__) && __has_include_next(<stdatomic.h>)
-   /* use the clang stdatomic.h with clang-cl*/
+#if defined(__clang__) && defined(__has_include_next) && __has_include_next(<stdatomic.h>)
+   /* use the clang stdatomic.h with clang-cl; MSVC has no __has_include_next
+      and would reject its use as an invalid integer constant expression */
 #  include_next <stdatomic.h>
 #else /* ! stdatomic.h */
 
