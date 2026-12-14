@@ -32,9 +32,16 @@
 #pragma warning(push)
 #pragma warning(disable:4067)    /* newline for __has_include_next */
 
-#if defined(__clang__) && defined(__has_include_next) && __has_include_next(<stdatomic.h>)
-   /* use the clang stdatomic.h with clang-cl; MSVC has no __has_include_next
-      and would reject its use as an invalid integer constant expression */
+/* MSVC eagerly evaluates __has_include_next even when the left side of &&
+   should short-circuit (error C7780), so it must sit in its own conditional
+   group: expressions inside a skipped group are not evaluated. */
+#if defined(__clang__) && defined(__has_include_next)
+#  if __has_include_next(<stdatomic.h>)
+#    define MSCVER_USE_STDATOMIC_NEXT
+#  endif
+#endif
+#ifdef MSCVER_USE_STDATOMIC_NEXT
+   /* use the clang stdatomic.h with clang-cl*/
 #  include_next <stdatomic.h>
 #else /* ! stdatomic.h */
 
