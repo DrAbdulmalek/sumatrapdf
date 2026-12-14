@@ -32,6 +32,10 @@
 #include "DocController.h"
 #include "EngineBase.h"
 #include "EngineAll.h"
+// the searchable-PDF / flatten code below drives the mupdf engine directly
+// (raw fitz objects in SearchablePdfCtx, EngineMupdf members)
+#include <mupdf/pdf.h>
+#include "EngineMupdf.h"
 #include "DisplayModel.h"
 #include "PdfSync.h"
 #include "RenderCache.h"
@@ -3109,7 +3113,7 @@ static void SaveLogAs(MainWindow* win) {
     args->initialPath = str::Dup(seed);
     args->defExt = str::Dup(StrL(".txt"));
     args->noDefExt = true;
-    args->onDone = MkFunc1(OnLogPathPicked, args);
+    args->onDone = MkFunc1Void(OnLogPathPicked);
     ShowSavePathDialog(args);
 }
 
@@ -3126,15 +3130,15 @@ struct SearchablePdfCtx {
     bool ok = false;
 };
 
-static void SearchablePdfProgress(fz_context* ctx, void* arg, int page, int percent) {
+static int SearchablePdfProgress(fz_context* ctx, void* arg, int page, int percent) {
     SearchablePdfCtx* c = (SearchablePdfCtx*)arg;
-    if (!c || !c->win) {
-        return;
-    }
     // No per-page UI update needed here; completion is reported on finish.
+    // return 0 = keep going (non-zero would abort the writer)
     (void)ctx;
+    (void)c;
     (void)page;
     (void)percent;
+    return 0;
 }
 
 static void SearchablePdfFinish(SearchablePdfCtx* c) {
@@ -3148,7 +3152,8 @@ static void SearchablePdfFinish(SearchablePdfCtx* c) {
         c->writer = nullptr;
     }
     if (c->doc) {
-        fz_close_document(c->ctx, c->doc);
+        // release the ref taken in the On*PathPicked handlers
+        fz_drop_document(c->ctx, c->doc);
         c->doc = nullptr;
     }
     if (c->ctx) {
@@ -3186,10 +3191,10 @@ static void SearchablePdfThread(SearchablePdfCtx* c) {
         c->ok = true;
     } fz_catch(c->ctx) {
         fz_report_error(c->ctx);
-        logf("SearchablePdfThread: failed for '%s'\n", c->dstPath ? c->dstPath.s : StrL("(null)"));
+        logf("SearchablePdfThread: failed for '%s'\n", c->dstPath ? c->dstPath : StrL("(null)"));
         c->ok = false;
     }
-    uitask::Post(MkFunc1Void(SearchablePdfFinish, c), StrL("SearchablePdfFinish"));
+    uitask::Post(MkFunc0(SearchablePdfFinish, c), "SearchablePdfFinish");
 }
 
 static void OnSearchablePdfPathPicked(SavePathArgs* args) {
@@ -3239,7 +3244,7 @@ static void OnSearchablePdfPathPicked(SavePathArgs* args) {
         return;
     }
     fz_pdfocr_writer_set_progress(c->ctx, c->writer, SearchablePdfProgress, c);
-    auto fn = MkFunc1Void(SearchablePdfThread, c);
+    auto fn = MkFunc0(SearchablePdfThread, c);
     RunAsync(fn, StrL("SaveAsSearchablePdf"));
 }
 
@@ -3262,7 +3267,7 @@ static void SaveAsSearchablePdf(MainWindow* win) {
     args->title = str::Dup(Tr("Save as Searchable PDF..."));
     args->initialPath = str::Dup(seed);
     args->defExt = str::Dup(StrL(".pdf"));
-    args->onDone = MkFunc1(OnSearchablePdfPathPicked, args);
+    args->onDone = MkFunc1Void(OnSearchablePdfPathPicked);
     ShowSavePathDialog(args);
 }
 
@@ -3274,21 +3279,24 @@ static void FlattenPdfThread(SearchablePdfCtx* c) {
         return;
     }
     fz_try(c->ctx) {
-        pdf_bake_document(c->ctx, c->doc, /*bake_annots=*/1, /*bake_widgets=*/1);
+        // c->doc is the engine's fz_document; bake/save want the pdf subclass
+        pdf_document* pdoc = pdf_document_from_fz_document(c->ctx, c->doc);
+        pdf_bake_document(c->ctx, pdoc, /*bake_annots=*/1, /*bake_widgets=*/1);
         c->ok = true;
     } fz_catch(c->ctx) {
         fz_report_error(c->ctx);
-        logf("FlattenPdfThread: failed for '%s'\n", c->dstPath ? c->dstPath.s : StrL("(null)"));
+        logf("FlattenPdfThread: failed for '%s'\n", c->dstPath ? c->dstPath : StrL("(null)"));
         c->ok = false;
     }
     // Flatten saves into the same document object; write it out to dstPath.
     fz_try(c->ctx) {
-        pdf_save_document(c->ctx, c->doc, CStrTemp(c->dstPath), nullptr);
+        pdf_document* pdoc = pdf_document_from_fz_document(c->ctx, c->doc);
+        pdf_save_document(c->ctx, pdoc, CStrTemp(c->dstPath), nullptr);
     } fz_catch(c->ctx) {
         fz_report_error(c->ctx);
         c->ok = false;
     }
-    uitask::Post(MkFunc1Void(SearchablePdfFinish, c), StrL("FlattenPdfFinish"));
+    uitask::Post(MkFunc0(SearchablePdfFinish, c), "FlattenPdfFinish");
 }
 
 static void OnFlattenPdfPathPicked(SavePathArgs* args) {
@@ -3326,7 +3334,7 @@ static void OnFlattenPdfPathPicked(SavePathArgs* args) {
         delete c;
         return;
     }
-    auto fn = MkFunc1Void(FlattenPdfThread, c);
+    auto fn = MkFunc0(FlattenPdfThread, c);
     RunAsync(fn, StrL("FlattenPdf"));
 }
 
@@ -3349,7 +3357,7 @@ static void FlattenPdf(MainWindow* win) {
     args->title = str::Dup(Tr("Flatten PDF..."));
     args->initialPath = str::Dup(seed);
     args->defExt = str::Dup(StrL(".pdf"));
-    args->onDone = MkFunc1(OnFlattenPdfPathPicked, args);
+    args->onDone = MkFunc1Void(OnFlattenPdfPathPicked);
     ShowSavePathDialog(args);
 }
 
